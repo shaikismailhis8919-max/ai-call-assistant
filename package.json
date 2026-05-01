@@ -8,8 +8,6 @@
   },
   "dependencies": {
     "express": "^4.18.2",
-    "twilio": "^4.19.0",
-    "@elevenlabs/elevenlabs-js": "^0.17.0",
-    "@anthropic-ai/sdk": "^0.20.0"
+    "twilio": "^4.19.0"
   }
 }
