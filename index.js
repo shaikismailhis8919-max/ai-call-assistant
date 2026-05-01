@@ -1,33 +1,18 @@
 const express = require('express');
 const twilio = require('twilio');
-const { ElevenLabsClient } = require('@elevenlabs/elevenlabs-js');
-const Anthropic = require('@anthropic-ai/sdk');
-const fs = require('fs');
-const path = require('path');
 
 const app = express();
 app.use(express.urlencoded({ extended: true }));
 app.use(express.json());
 
-const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
-const elevenlabs = new ElevenLabsClient({ apiKey: process.env.ELEVENLABS_API_KEY });
-
-const OWNER_NAME = "Ismail";
 const OWNER_NUMBER = process.env.OWNER_PHONE_NUMBER;
-const TWILIO_NUMBER = process.env.TWILIO_PHONE_NUMBER;
 
 const SYSTEM_PROMPT = `You are Ismail's AI Agent. When someone calls, you respond on Ismail's behalf.
-
-Your behavior:
 - Introduce yourself as "Ismail's AI Agent"
 - Be helpful and professional
-- If someone says it's URGENT or they NEED to speak to Ismail directly, tell them you will forward the call immediately
-- Keep responses SHORT (1-2 sentences max) since this is a phone call
-- Speak naturally like a real assistant
-
-Important keywords that trigger call forward: "urgent", "emergency", "important", "need ismail", "transfer", "forward"
-
-Always respond in the same language the caller uses (Telugu or English).`;
+- If someone says it's URGENT or EMERGENCY, say you will transfer immediately
+- Keep responses SHORT, 1-2 sentences only
+- Respond in same language as caller (Telugu or English)`;
 
 const conversations = {};
 
@@ -51,8 +36,10 @@ app.post('/respond', async (req, res) => {
   const callSid = req.body.CallSid;
   const userSpeech = req.body.SpeechResult || '';
   const twiml = new twilio.twiml.VoiceResponse();
+
   const emergencyKeywords = ['urgent', 'emergency', 'important', 'need ismail', 'transfer', 'forward', 'urgently'];
   const isEmergency = emergencyKeywords.some(kw => userSpeech.toLowerCase().includes(kw));
+
   if (isEmergency) {
     twiml.say({ voice: 'Polly.Aditi' }, "This sounds urgent. Let me transfer you to Ismail right away. Please hold.");
     twiml.dial(OWNER_NUMBER);
@@ -60,17 +47,30 @@ app.post('/respond', async (req, res) => {
     res.send(twiml.toString());
     return;
   }
+
   if (!conversations[callSid]) conversations[callSid] = [];
   conversations[callSid].push({ role: 'user', content: userSpeech });
+
   try {
-    const aiResponse = await anthropic.messages.create({
-      model: 'claude-sonnet-4-20250514',
-      max_tokens: 150,
-      system: SYSTEM_PROMPT,
-      messages: conversations[callSid],
+    const groqRes = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${process.env.GROQ_API_KEY}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model: 'llama3-8b-8192',
+        max_tokens: 150,
+        messages: [
+          { role: 'system', content: SYSTEM_PROMPT },
+          ...conversations[callSid],
+        ],
+      }),
     });
-    const responseText = aiResponse.content[0].text;
+    const groqData = await groqRes.json();
+    const responseText = groqData.choices[0].message.content;
     conversations[callSid].push({ role: 'assistant', content: responseText });
+
     const gather = twiml.gather({
       input: 'speech',
       action: '/respond',
@@ -79,12 +79,14 @@ app.post('/respond', async (req, res) => {
       language: 'en-IN',
     });
     gather.say({ voice: 'Polly.Aditi' }, responseText);
-    twiml.say({ voice: 'Polly.Aditi' }, "I didn't catch that. Thank you for calling. Goodbye!");
+    twiml.say({ voice: 'Polly.Aditi' }, "Thank you for calling. Goodbye!");
     twiml.hangup();
   } catch (err) {
-    twiml.say({ voice: 'Polly.Aditi' }, "Sorry, I had a technical issue. Please try again later.");
+    console.error('Error:', err);
+    twiml.say({ voice: 'Polly.Aditi' }, "Sorry, technical issue. Please try again later.");
     twiml.hangup();
   }
+
   res.type('text/xml');
   res.send(twiml.toString());
 });
