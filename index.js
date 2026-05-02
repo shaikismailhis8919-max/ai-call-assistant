@@ -68,7 +68,7 @@ app.post('/respond', async (req, res) => {
       }),
     });
     const groqData = await groqRes.json();
-    const responseText = groqData.choices[0].message.content;
+    const responseText = groqData?.choices?.[0]?.message?.content || "I'm sorry, I had trouble understanding. Could you please repeat?";
     conversations[callSid].push({ role: 'assistant', content: responseText });
 
     const gather = twiml.gather({
